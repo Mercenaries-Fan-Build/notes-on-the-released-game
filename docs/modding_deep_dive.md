@@ -544,7 +544,15 @@ The ASET type constants are `pandemic_hash_m2()` of simple ASCII type name strin
 
 ### 4.4 Entity Keys
 
-Placement records in `layers_static` and `vz_state` use u32 entity keys to link Transform, Name, and other COMP data sections. These are **opaque ECS pairing IDs**, not file-path hashes. They may be allocator-based sequential IDs or hashed internally, but the pipeline treats them as opaque keys for component cross-referencing.
+Placement records in `layers_static` and `vz_state` use u32 entity keys to link Transform, Name, and other COMP data sections. A placed key is a **sequential id**, not a hash of anything. Read from all 101,299 placed entities of the retail game's 925 layers (`mercs2_probe layer --near 0 0 100000`, 2026-12-02):
+
+- Every key is distinct across all layers.
+- 101,057 keys lie in `0x00000064`..`0x00144F24`, and the other 242 in `0x10001B62`..`0x10001F5B`. A 32-bit hash would spread over all four billion values.
+- 79,700 of the 101,056 steps between keys in sorted order are exactly 1: the keys come in runs.
+- 94,954 names are `"<template> 0x<key>"`, ending in the entity's own key; 6,340 are hand-named (regions, locators). The key comes first, and the name is built from it. Four names end in a different key, e.g. key `0x00118584` is named `"_estate_bld_mansion04_ruined 0x000f276d"`.
+- The key is not `pandemic_hash_m2` of the name. `_merida_telephonepole 0x00102868` has key `0x00102868`; `pandemic_hash_m2` gives `0x69A76112` for the full name, `0x7586F083` for `_merida_telephonepole` and `0x43EE14E6` for `0x00102868`.
+
+`pandemic_hash_m2` applies to the name: the game registers a placed `Name` under the hash of the full string `"<name> 0x<KEY>"` (`reverse_engineer/object_entity_core_code_map.md` §4.0). Templates have keys with bit 31 set (`0x8000xxxx`), and runtime spawns `0x4000xxxx`.
 
 ### 4.5 Save File Checksum
 
