@@ -27,8 +27,9 @@ write('exports/pc-v10.functions.jsonl', [
   fn('0x00538c00', 'FUN_00538c00', []),
   fn('0x0055bfd0', 'thunk_FUN_024e9500', [], { thunk: true, thunk_target: '0x024e9500', size: 6 }),
   fn('0x00600000', 'FUN_00600000', []),
-  fn('0x00700000', 'FUN_00700000', []),
-  JSON.stringify({ kind: 'end', functions: 5 }),
+  fn('0x00700000', 'FUN_00700000', ['0x02a30000', '?', '*stack:0x10']),
+  fn('0x02a30000', 'thunk_FUN_02a30028', ['0x00600000'], { block: '.securom' }),
+  JSON.stringify({ kind: 'end', functions: 6 }),
 ].join('\n') + '\n');
 write('exports/pc-v10.annotate.jsonl', [
   JSON.stringify({ kind: 'image', image_id: 'pc-v10' }),
@@ -39,8 +40,8 @@ write('exemap/pc-v10.slot_census.tsv', [
   '# slot-census image=x functions=y dumps=2',
   '# dump 0 chris-jacobs-flying-winch dumps/fw.dmp',
   '# dump 1 chris-jacobs-mid-mission dumps/mm.dmp',
-  'thunk\tname\tslot\tinit\tcensus\tchris-jacobs-flying-winch\tchris-jacobs-mid-mission',
-  '0x0055BFD0\tthunk_FUN_024e9500\t0x0245A460\t0x024E9500\tnative 0x0248F8A0 in chris-jacobs-flying-winch\tnative 0x0248F8A0\tinit',
+  'thunk\tname\tslot\tinit\tcensus\thead\tchris-jacobs-flying-winch\tchris-jacobs-mid-mission',
+  '0x0055BFD0\tthunk_FUN_024e9500\t0x0245A460\t0x024E9500\tnative 0x0248F8A0 in chris-jacobs-flying-winch\tplain 83ec40568bb09c030000\tnative 0x0248F8A0\tinit',
 ].join('\n') + '\n');
 write('exemap/pc-v10.port_index.tsv', [
   '# port-index image=pc-v10 crates=/x/crates game_crates=24 files=734',
@@ -48,6 +49,7 @@ write('exemap/pc-v10.port_index.tsv', [
   '0x0054aeb0\t0x0054aeb0\tfunction\tcode\tmercs2_ai\tmercs2_ai/src/actions.rs:102\t',
   '0x00538c00\t0x00538c00\tfunction\tcites\tmercs2_engine\tmercs2_engine/src/gameplay.rs:852\tpost_controls',
   '0x00538c10\t0x00538c00\tinside\tunported\tmercs2_engine\tmercs2_engine/src/gameplay.rs:900\tpost_controls',
+  '0x00548f70\t-\tdata\tcode\tmercs2_ai\tmercs2_ai/src/actions.rs:101\t',
 ].join('\n') + '\n');
 write('handoff/parity/HANDOVER_HELI_AI_2.md', '0x55BFD0 is `jmp [0x245A460]`; HeliAttack 0x54AEB0.\n');
 write('handoff/parity/packets/old.md', 'FUN_00600000\n'); // a packet is not a citation
@@ -77,11 +79,17 @@ test('system: the closure through calls, a vtable slot and a slot body, joined a
     disasm: (dump, addr) => { disasmed.push([dump, addr]); return listing; },
   });
   const by = new Map(p.items.map((i) => [i.va, i]));
-  assert.deepEqual([...by.keys()], ['0x0054aeb0', '0x00538c00', '0x0055bfd0', '0x00700000', '0x0248f8a0', '0x00600000']);
+  // The VM dispatcher (a SecuROM-section function) is a leaf: 0x600000 is reached through the body, not through it.
+  assert.deepEqual([...by.keys()], ['0x0054aeb0', '0x00538c00', '0x0055bfd0', '0x00700000', '0x0248f8a0', '0x02a30000', '0x00600000']);
+  assert.equal(by.get('0x02a30000').kind, 'SecuROM (.securom), not walked');
+  assert.equal(by.get('0x00700000').unresolved, 2);
+  assert.equal(by.get('0x0054aeb0').unresolved, 0);
   assert.equal(by.get('0x00700000').via, 'vtable X slot 0x00bb0010');
   assert.equal(by.get('0x0055bfd0').slot.census, 'native 0x0248F8A0 in chris-jacobs-flying-winch');
   assert.equal(by.get('0x0248f8a0').kind, 'slot body');
-  assert.deepEqual(disasmed, [['dumps/fw.dmp', 0x248f8a0]]);
+  // The slot body during the walk, then the root's own instructions.
+  assert.deepEqual(disasmed, [['dumps/fw.dmp', 0x248f8a0], ['dumps/fw.dmp', 0x54aeb0]]);
+  assert.equal(by.get('0x0054aeb0').code.dump, 'chris-jacobs-flying-winch');
   assert.equal(by.get('0x00538c00').port.status, 'partial');
   assert.deepEqual(by.get('0x00538c00').port.sites, ['cites mercs2_engine/src/gameplay.rs:852 post_controls', 'unported mercs2_engine/src/gameplay.rs:900 post_controls']);
   assert.deepEqual(by.get('0x0054aeb0').twins, ['x360-retail 0x82400000']);
@@ -91,7 +99,8 @@ test('system: the closure through calls, a vtable slot and a slot body, joined a
   assert.equal(by.get('0x00538c00').hits.calls, '120');
   assert.equal(by.get('0x0054aeb0').hits.calls, '0');
   assert.equal(by.get('0x00700000').hits, null);
-  assert.equal(p.totals.functions, 6);
+  assert.equal(p.totals.functions, 7);
+  assert.equal(p.totals.unresolvedCalls, 2);
   assert.equal(p.totals.nativeSlots, 1);
   const md = fs.readFileSync(path.join(root, p.written), 'utf8');
   assert.match(md, /Native body from dump chris-jacobs-flying-winch/);
@@ -113,4 +122,6 @@ test('system: a root Ghidra made no function for is read from a dump', async () 
   });
   assert.deepEqual(read, [['dumps/fw.dmp', 0x548f70]]);
   assert.deepEqual(p.items.map((i) => [i.va, i.kind]), [['0x00548f70', 'not in the export'], ['0x00538c00', 'function']]);
+  // Its port-index row is a `data` row (no function holds it), keyed by its own address.
+  assert.deepEqual(p.items[0].port, { status: 'named-in-code', sites: ['code mercs2_ai/src/actions.rs:101'] });
 });
