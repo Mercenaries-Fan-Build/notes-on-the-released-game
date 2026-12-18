@@ -150,6 +150,32 @@ server.registerTool('corpus_translate', {
   try { return json(await translate({ image, va, to })); } catch (e) { return err(e); }
 });
 
+server.registerTool('corpus_system', {
+  title: 'One system of the exe: call tree, code, slots, port status, docs, run counts',
+  description:
+    "The packet a job starts from: every function reached from the roots through the image's Ghidra export " +
+    '(direct calls, `*0x…` vtable slots from rtti.tsv, the native bodies of SecuROM slot thunks from the slot ' +
+    'census, disassembled out of a dump), each with its names, size, decomp (roots and their callees), console ' +
+    "twins, slot state, what the port implements (exemap port-index, file:line), the documents that cite it, and " +
+    "its calls in a capture (a scene's newest hits.tsv). Totals give the system's coverage. Writes " +
+    'handoff/parity/packets/<name>.md.',
+  inputSchema: {
+    image: z.string().describe("images.tsv image_id, e.g. 'pc-v10'"),
+    roots: z.array(z.string()).min(1).describe('root function addresses (FUN_…, 0x…)'),
+    name: z.string().optional().describe('packet name (the .md file); default the roots joined'),
+    depth: z.number().int().min(0).optional().describe('callee depth; default the full closure (capped by max_nodes, stated)'),
+    max_nodes: z.number().int().min(1).max(5000).default(400),
+    scene: z.string().optional().describe("a rig scene (e.g. 'vehicles/heli_settle_probe') whose newest run's hits.tsv gives run counts"),
+    hits: z.string().optional().describe('a hits.tsv path, in place of scene'),
+  },
+}, async ({ image, roots, name, depth, max_nodes, scene, hits }) => {
+  try {
+    const { system } = await import('./system.js');
+    const p = await system({ image, roots, name, depth, maxNodes: max_nodes, scene, hits });
+    return json({ ...p, items: p.items.map(({ decomp, body, ...rest }) => ({ ...rest, decompLines: decomp ? decomp.split('\n').length : 0, bodyDump: body?.dump })) });
+  } catch (e) { return err(e); }
+});
+
 server.registerTool('corpus_lua_api', {
   title: 'Lua class / data-module API surface',
   description:
