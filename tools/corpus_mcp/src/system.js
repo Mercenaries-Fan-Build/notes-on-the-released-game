@@ -48,12 +48,14 @@ export function parseExport(text, what) {
     if (o.kind !== 'function') continue;
     const callees = [];
     const indirect = [];
+    let unresolved = 0;
     for (const c of o.callees) {
       if (/^0x[0-9a-f]{8}$/.test(c)) callees.push(num(c));
       else if (/^\*0x[0-9a-f]+$/.test(c)) indirect.push(num(c.slice(1)));
+      else if (c === '?' || c.startsWith('*stack:')) unresolved++;
     }
     fns.set(num(o.va), {
-      name: o.name, size: o.size, thunk: o.thunk,
+      name: o.name, size: o.size, thunk: o.thunk, block: o.block, unresolved,
       thunkTarget: o.thunk_target && o.thunk_target.startsWith('0x') ? num(o.thunk_target) : null,
       callees, indirect, decomp: o.decomp ?? '', decompError: o.decomp_error,
     });
@@ -98,8 +100,9 @@ export function parsePortIndex(text) {
     if (line.startsWith('#')) { header = line.slice(2); continue; }
     if (line.startsWith('va\t')) continue;
     const [va, fn, , kind, crate, site, item] = line.split('\t');
-    if (fn === '-') continue;
-    const k = num(fn);
+    // A `data` row (no function of the export holds it) is keyed by its own address: Ghidra made no
+    // function at some code the port cites (action-table targets such as 0x5511C0, 0x548F70).
+    const k = num(fn === '-' ? va : fn);
     (byFn.get(k) ?? byFn.set(k, []).get(k)).push({ va: num(va), kind, crate, site, item });
   }
   return { header, byFn };
@@ -112,7 +115,7 @@ export function portStatus(rows) {
   if (kinds.has('stand-in')) return 'stand-in';
   if (kinds.has('cites') && kinds.has('unported')) return 'partial';
   if (kinds.has('unported')) return 'unported';
-  if (kinds.has('cites')) return 'ported';
+  if (kinds.has('cites')) return 'cited';
   return 'named-in-code';
 }
 
@@ -127,14 +130,18 @@ export function parseCensus(text) {
     if (m) { dumps.set(m[1], m[2]); continue; }
     if (line.startsWith('#')) continue;
     const c = line.split('\t');
-    if (c[0] === 'thunk') { labels = c.slice(5); continue; }
+    if (c[0] === 'thunk') {
+      if (c[5] !== 'head') throw new Error(`slot census header has ${c[5]} where head belongs: re-run mercs2_probe slot-census`);
+      labels = c.slice(6);
+      continue;
+    }
     const natives = new Map();
-    c.slice(5).forEach((w, i) => {
+    c.slice(6).forEach((w, i) => {
       const n = /^native (0x[0-9A-Fa-f]{8})$/.exec(w);
       if (n) (natives.get(n[1]) ?? natives.set(n[1], []).get(n[1])).push(labels[i]);
     });
     thunks.set(num(c[0]), {
-      slot: num(c[2]), init: num(c[3]), census: c[4],
+      slot: num(c[2]), init: num(c[3]), census: c[4], head: c[5],
       natives: [...natives].map(([addr, ds]) => ({ addr: num(addr), dumps: ds })),
     });
   }
@@ -185,6 +192,8 @@ export function walk({ fns, roots, depth = Infinity, maxNodes = 400, rtti = new 
     const n = nodes.get(va);
     if (n.dist >= depth) continue;
     const f = fns.get(va);
+    // SecuROM's own code (Stext, .securom: the VM, its dispatcher 0x2A30000) is a leaf: its calls are not the game's.
+    if (f && f.block !== '.text') continue;
     const next = [];
     if (f) {
       for (const c of f.callees) next.push([c, 'call']);
@@ -283,6 +292,12 @@ export async function system({ image, roots, depth, maxNodes = 400, name, hits, 
     return v;
   };
 
+  // A root's own instructions (the decomp drops what the arguments of a call are built from).
+  const rootCode = (addr) => {
+    const label = census.dumps.keys().next().value;
+    if (!label) throw new Error(`no dump to disassemble root ${hex(addr)} from: the slot census lists no dump`);
+    return { dump: label, listing: runDisasm(census.dumps.get(label), addr) };
+  };
   const rootVas = roots.map(num);
   const w = walk({ fns, roots: rootVas, depth: depth ?? Infinity, maxNodes, rtti, census: census.thunks, bodyCallees: (a) => body(a)?.callees ?? [] });
   const vas = w.nodes.map((n) => n.va);
@@ -300,23 +315,27 @@ export async function system({ image, roots, depth, maxNodes = 400, name, hits, 
     const docs = cites.get(n.va.toString(16).padStart(8, '0'));
     return {
       va: hex(n.va), dist: n.dist, via: n.via,
-      kind: f ? (slot ? 'slot thunk' : 'function') : body(n.va).notInExport ? 'not in the export' : 'slot body',
+      kind: f ? (f.block !== '.text' ? `SecuROM (${f.block}), not walked` : slot ? 'slot thunk' : 'function') : body(n.va).notInExport ? 'not in the export' : 'slot body',
       names: a ? [...new Set(a.names.map((x) => x.name))] : f ? [f.name] : [],
       size: f?.size ?? null,
       callees: f ? f.callees.length : body(n.va)?.callees.length ?? 0,
+      // Calls the walk cannot follow: Ghidra's `?` and `*stack:` callees and `*0x…` slots no vtable explains.
+      unresolved: f ? f.unresolved + f.indirect.filter((s) => !rtti.has(s)).length : 0,
       twins: (a?.translations ?? []).filter((t) => !t.image.startsWith('pc-')).map((t) => `${t.image} ${t.va}${t.direct ? '' : ' (indirect)'}`),
-      slot: slot ? { slot: hex(slot.slot), image_word: hex(slot.init), census: slot.census } : null,
+      slot: slot ? { slot: hex(slot.slot), image_word: hex(slot.init), census: slot.census, head: slot.head } : null,
       port: { status: portStatus(rows), sites: rows.map((r) => `${r.kind} ${r.crate}/${r.site.replace(/^[^/]+\//, '')}${r.item ? ` ${r.item}` : ''}`) },
       docs: docs ? [...docs].map(([p, s]) => `${s} ${p}`) : [],
       hits: hitRows ? (hitRows.get(n.va) ?? null) : undefined,
       decomp: f && n.dist <= decompDepth ? f.decomp : null,
       body: !f ? body(n.va) : null,
+      code: f && n.dist === 0 ? rootCode(n.va) : null,
     };
   });
   const count = (s) => items.filter((i) => i.port.status === s).length;
   const totals = {
     functions: items.length, capped: w.capped,
-    ported: count('ported'), partial: count('partial'), unported: count('unported'), standIn: count('stand-in'),
+    unresolvedCalls: items.reduce((s, i) => s + i.unresolved, 0),
+    cited: count('cited'), partial: count('partial'), unported: count('unported'), standIn: count('stand-in'),
     namedInCode: count('named-in-code'), none: count('none'),
     slotThunks: items.filter((i) => i.slot).length,
     nativeSlots: items.filter((i) => i.slot?.census.startsWith('native')).length,
@@ -344,25 +363,28 @@ export function renderMarkdown(p) {
   L.push(`Roots: ${p.roots.join(', ')}. Depth: ${p.depth}. Made by corpus_system from:`);
   for (const [k, v] of Object.entries(p.sources)) L.push(`- ${k}: ${v ?? 'none (no capture: run counts are not known)'}`);
   L.push('', `## Totals`, '');
-  L.push(`${t.functions} functions${t.capped ? ' (CAPPED: the walk stopped at the node limit)' : ''}: ported ${t.ported}, partial ${t.partial}, unported ${t.unported}, stand-in ${t.standIn}, named in code only ${t.namedInCode}, not in the port ${t.none}.`);
-  L.push(`Slot thunks ${t.slotThunks}: ${t.nativeSlots} with a native body in some dump, ${t.unread} stub in every dump (unread).`, '');
+  L.push(`${t.functions} functions${t.capped ? ' (CAPPED: the walk stopped at the node limit)' : ''}: cited by the port ${t.cited}, partial (cited and unported) ${t.partial}, unported ${t.unported}, stand-in ${t.standIn}, named in code only ${t.namedInCode}, not in the port ${t.none}. "cited" means a comment of the port names the function; it is not proof the port implements all of it.`);
+  L.push(`Slot thunks ${t.slotThunks}: ${t.nativeSlots} with a native body in some dump, ${t.unread} stub in every dump (unread).`);
+  L.push(`Calls the walk could not follow (register-relative virtual calls, \`?\`): ${t.unresolvedCalls}; the closure is the reachable part through direct calls, rtti slots and slot bodies only.`, '');
+  L.push('Read this table first; each function has its own section below.', '');
   L.push('## Functions', '');
-  L.push('| va | dist | kind | names | size | port | twins | runs |', '|---|---|---|---|---|---|---|---|');
+  L.push('| va | dist | kind | names | size | port | unfollowed calls | twins | runs |', '|---|---|---|---|---|---|---|---|---|');
   for (const i of p.items) {
     const runs = i.hits === undefined ? '' : i.hits === null ? 'not hit' : (i.hits.calls ?? JSON.stringify(i.hits));
-    L.push(`| ${i.va} | ${i.dist} | ${i.kind}${i.slot ? `: ${i.slot.census}` : ''} | ${i.names.join(' / ')} | ${i.size ?? ''} | ${i.port.status} | ${i.twins.join('; ')} | ${runs} |`);
+    L.push(`| ${i.va} | ${i.dist} | ${i.kind}${i.slot ? `: ${i.slot.census} (${i.slot.head.split(' ')[0]})` : ''} | ${i.names.join(' / ')} | ${i.size ?? ''} | ${i.port.status} | ${i.unresolved || ''} | ${i.twins.join('; ')} | ${runs} |`);
   }
   L.push('');
   for (const i of p.items) {
     L.push(`## ${i.va} ${i.names[0] ?? ''}`, '');
     L.push(`- reached by: ${i.via} (distance ${i.dist}); callees ${i.callees}`);
-    if (i.slot) L.push(`- slot ${i.slot.slot}, image word ${i.slot.image_word}: ${i.slot.census}`);
+    if (i.slot) L.push(`- slot ${i.slot.slot}, image word ${i.slot.image_word}: ${i.slot.census}; body head: ${i.slot.head}`);
     L.push(`- port: ${i.port.status}${i.port.sites.length ? '' : ' (no site names it)'}`);
     for (const s of i.port.sites) L.push(`  - ${s}`);
     if (i.twins.length) L.push(`- console twins: ${i.twins.join('; ')}`);
     if (i.docs.length) { L.push('- cited in:'); for (const d of i.docs) L.push(`  - ${d}`); }
     if (i.hits) L.push(`- capture: ${Object.entries(i.hits).map(([k, v]) => `${k} ${v}`).join(', ')}`);
     if (i.decomp) L.push('', '```c', i.decomp.trim(), '```');
+    if (i.code) L.push('', `Instructions from dump ${i.code.dump}:`, '', '```', i.code.listing.trim(), '```');
     if (i.body) L.push('', `${i.body.notInExport ? 'Code (no function in the export) from' : 'Native body from'} dump ${i.body.dump}:`, '', '```', i.body.listing.trim(), '```');
     L.push('');
   }
