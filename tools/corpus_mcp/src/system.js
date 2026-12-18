@@ -370,7 +370,8 @@ export function renderMarkdown(p) {
   L.push('## Functions', '');
   L.push('| va | dist | kind | names | size | port | unfollowed calls | twins | runs |', '|---|---|---|---|---|---|---|---|---|');
   for (const i of p.items) {
-    const runs = i.hits === undefined ? '' : i.hits === null ? 'not hit' : (i.hits.calls ?? JSON.stringify(i.hits));
+    // null: the capture did not hook it (not counted), unlike a hooked function with 0 calls.
+    const runs = i.hits === undefined ? '' : i.hits === null ? 'not in the capture' : (i.hits.calls ?? JSON.stringify(i.hits));
     L.push(`| ${i.va} | ${i.dist} | ${i.kind}${i.slot ? `: ${i.slot.census} (${i.slot.head.split(' ')[0]})` : ''} | ${i.names.join(' / ')} | ${i.size ?? ''} | ${i.port.status} | ${i.unresolved || ''} | ${i.twins.join('; ')} | ${runs} |`);
   }
   L.push('');
