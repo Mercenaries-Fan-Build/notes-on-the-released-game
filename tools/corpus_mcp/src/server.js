@@ -172,7 +172,7 @@ server.registerTool('corpus_system', {
   try {
     const { system } = await import('./system.js');
     const p = await system({ image, roots, name, depth, maxNodes: max_nodes, scene, hits });
-    return json({ ...p, items: p.items.map(({ decomp, body, ...rest }) => ({ ...rest, decompLines: decomp ? decomp.split('\n').length : 0, bodyDump: body?.dump })) });
+    return json({ ...p, items: p.items.map(({ decomp, body, code, ...rest }) => ({ ...rest, decompLines: decomp ? decomp.split('\n').length : 0, bodyDump: body?.dump, codeDump: code?.dump })) });
   } catch (e) { return err(e); }
 });
 
