@@ -11,14 +11,15 @@ export function normAddr(hex) {
   return h.padStart(8, '0');
 }
 
-const ADDR_RE = /(?:FUN_|DAT_|LAB_|SUB_|0x)([0-9a-fA-F]{5,8})\b/g;
+// `0x` spellings may group digits with underscores, as Rust writes them (`0x56_2797`, `0x0054_AEB0`).
+const ADDR_RE = /(?:FUN_|DAT_|LAB_|SUB_|0x)([0-9a-fA-F](?:_?[0-9a-fA-F]){4,7})(?![0-9a-zA-Z_])/g;
 
 /** Extract every engine address mentioned in a text, normalized + deduped,
  *  returned as a space-delimited string (stored in the `addrs` column so
  *  exact cross-references work via LIKE regardless of FUN_/0x spelling). */
 export function extractAddrs(text) {
   const seen = new Set();
-  for (const m of text.matchAll(ADDR_RE)) seen.add(normAddr(m[1]));
+  for (const m of text.matchAll(ADDR_RE)) seen.add(normAddr(m[1].replace(/_/g, '')));
   return [...seen].join(' ');
 }
 
