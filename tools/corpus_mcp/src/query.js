@@ -52,6 +52,16 @@ try {
   else if (cmd === 'coverage') out(await coverage({ image: flag('--image'), top: Number(flag('--top', 30)), sort: flag('--sort', 'size'), prefix: flag('--prefix') }));
   else if (cmd === 'callgraph') out(await callgraph({ image: flag('--image'), ref: positional[0], direction: flag('--dir', 'both'), depth: Number(flag('--depth', 2)), maxNodes: Number(flag('--max', 150)) }));
   else if (cmd === 'translate') out(await translate({ image: positional[0], va: positional[1], to: flag('--to') }));
+  else if (cmd === 'system') {
+    // system <image> <va>... [--name N] [--depth D] [--max N] [--scene S | --hits F]: writes handoff/parity/packets/<N>.md
+    const { system } = await import('./system.js');
+    const p = await system({
+      image: positional[0], roots: positional.slice(1), name: flag('--name'),
+      depth: flag('--depth') === undefined ? undefined : Number(flag('--depth')), maxNodes: Number(flag('--max', 400)),
+      scene: flag('--scene'), hits: flag('--hits'),
+    });
+    out({ name: p.name, totals: p.totals, sources: p.sources, written: p.written });
+  }
   else if (cmd === 'lua_api') out(await luaApi({ name: positional[0], resolve_chain: flag('--no-chain') === undefined }));
   else if (cmd === 'lua_xref') out(await luaXref({ symbol: positional[0], limit: Number(flag('--limit', 100)) }));
   else if (cmd === 'lua_callgraph') out(await luaCallgraph({ root: positional[0], direction: flag('--dir', 'both'), depth: Number(flag('--depth', 2)), maxNodes: Number(flag('--max', 150)) }));
