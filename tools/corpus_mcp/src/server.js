@@ -155,7 +155,8 @@ server.registerTool('corpus_system', {
   description:
     "The packet a job starts from: every function reached from the roots through the image's Ghidra export " +
     '(direct calls, `*0x…` vtable slots from rtti.tsv, the native bodies of SecuROM slot thunks from the slot ' +
-    'census, disassembled out of a dump), each with its names, size, decomp (roots and their callees), console ' +
+    'census, disassembled out of a dump), each with its names, size, decomp (to the requested depth), the data ' +
+    "constants its decomp names (u32 and f32 from the exe), each root's callers with the decomp lines that call it, console " +
     "twins, slot state, what the port implements (exemap port-index, file:line), the documents that cite it, and " +
     "its calls in a capture (a scene's newest hits.tsv). Totals give the system's coverage. Writes " +
     'handoff/parity/packets/<name>.md.',
