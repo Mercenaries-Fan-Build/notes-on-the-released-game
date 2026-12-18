@@ -33,6 +33,12 @@ test('extractAddrs: matches 5-8 hex digit tokens only', () => {
   assert.equal(extractAddrs('no addresses here'), '');
 });
 
+test('extractAddrs: Rust digit groups are the same address', () => {
+  assert.equal(extractAddrs('world.unported("x", 0x56_2797); 0x0054_AEB0 0x54AEB0'), '00562797 0054aeb0');
+  assert.equal(extractAddrs('0x800_0000_0400 0x4_0000_0000'), ''); // more than 8 digits
+  assert.equal(extractAddrs('0x_1234_5'), '');                     // a group may not lead
+});
+
 test('chunkText: short text -> single trimmed chunk', () => {
   assert.deepEqual(chunkText('  hello world  '), ['hello world']);
 });
