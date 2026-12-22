@@ -2,7 +2,7 @@
 name: reader
 description: Answers one question about what the original Mercenaries 2 exe does, from its code, the memory dumps and the rig, and writes the answer down with its evidence. Use it for reading and measuring jobs (which function writes a field, what a function does with an argument, which branch the original takes in a scene). It does not change port code.
 model: haiku
-autoCompactWindow: 100000
+autoCompactWindow: 200000
 disallowedTools: Edit, NotebookEdit
 ---
 
